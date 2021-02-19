@@ -36,6 +36,23 @@ This functionality is used by `drawShadowMapAtlas()`, which is a modified versio
 
 the tiles that populate atlases tile trees are simply a data structure that contains a reference to the light they are linked to, a tile array in case LOD is enabled, coordinates to where this tile starts in the atlas that go from 0 to Shadow Map Size, and a reference to a linked tile for LOD. This simple definition allows tiles having a theoretically small memory footprint, but in turn this simplicity might make some functionality that might be responsibility of tiles (for example knowing if they are overlapping) to be over the ones that use tiles instead. This it is to be revised in future iterations of this feature.
 
+
+* ## Rendering Process Explained
+
+The process starts with `drawShadowMapAtlas()`, which is modified version `drawShadowMap()` from `Inc`. The original version of this function, explained simply, handles the logic for drawing shadow maps for the render path. To do so, it will iterate over all lights of the active scene, and for each light it will draw all meshes into a depth map, and repeat the process if there are multiple faces to be rendered.
+
+`drawShadowMapAtlas()` follows the same principle, but instead of iterating over all lights, it will instead iterate over all the atlases from `ShadowMapAtlas` and subsequently iterate over their [**main** tiles](#linkedtile). This key difference eases control of the order of how lights are rendered, since different faces of a light's shadow map are mapped to different tiles.
+
+The process will begin by iterating over all lights to check if there is a light that can be added to the atlas: light added recently or lights that needs to be added again to the atlas. If there are new candidates that fit the conditions, they get passed to [`addLight(light)`](#addlightlight) which takes care of adding them to some atlas.
+
+Right after that, the data for computing uvs for point lights in shaders will be updated by calling [`updatePointLightAtlasData()`](#updatepointlightatlasdata).
+
+Following that, the main iteration starts, which will go through all the atlases that `ShadowMapAtlas` has. Before going to the actual looping of tiles, some preparation is required: we start by getting the render target by calling [`getShadowMapAtlas(atlas)`](#getshadowmapatlasatlas), which is a modified version of `getShadowMap()`. After we get the proper render target, we initiate the stream of rendering by passing it to [`setTargetStream(shadowmap)`](#settargetstream-drawmeshesstream-endstream) of the active render path to prepare rendering and then we immediately clear the render target to avoid artifacts from previous renderings.
+
+And then we reach the second iteration, where we go through all the active tiles of the atlas. For each tile: It will first check if the light linked to it is suitable for drawing shadows. If it's not, the tile will be [freed](#freetile-locktilelight-activesubtiles) and the light unlocked, which allows it to be considered for adding when going through all the lights at the beginning of the function.
+
+## Implementation details of different components related to shadow map atlases:
+
 ### Completely optional: `arm_shadowmap_atlas`
 
 Because this feature it's brand new and thus experimental, it's completely optional and disabled by default.
