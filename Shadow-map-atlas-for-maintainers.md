@@ -36,7 +36,6 @@ This functionality is used by `drawShadowMapAtlas()`, which is a modified versio
 
 the tiles that populate atlases tile trees are simply a data structure that contains a reference to the light they are linked to, a tile array in case LOD is enabled, coordinates to where this tile starts in the atlas that go from 0 to Shadow Map Size, and a reference to a linked tile for LOD. This simple definition allows tiles having a theoretically small memory footprint, but in turn this simplicity might make some functionality that might be responsibility of tiles (for example knowing if they are overlapping) to be over the ones that use tiles instead. This it is to be revised in future iterations of this feature.
 
-
 * ## Rendering Process Explained
 
 The process starts with `drawShadowMapAtlas()`, which is modified version `drawShadowMap()` from `Inc`. The original version of this function, explained simply, handles the logic for drawing shadow maps for the render path. To do so, it will iterate over all lights of the active scene, and for each light it will draw all meshes into a depth map, and repeat the process if there are multiple faces to be rendered.
@@ -50,6 +49,11 @@ Right after that, the data for computing uvs for point lights in shaders will be
 Following that, the main iteration starts, which will go through all the atlases that `ShadowMapAtlas` has. Before going to the actual looping of tiles, some preparation is required: we start by getting the render target by calling [`getShadowMapAtlas(atlas)`](#getshadowmapatlasatlas), which is a modified version of `getShadowMap()`. After we get the proper render target, we initiate the stream of rendering by passing it to [`setTargetStream(shadowmap)`](#settargetstream-drawmeshesstream-endstream) of the active render path to prepare rendering and then we immediately clear the render target to avoid artifacts from previous renderings.
 
 And then we reach the second iteration, where we go through all the active tiles of the atlas. For each tile: It will first check if the light linked to it is suitable for drawing shadows. If it's not, the tile will be [freed](#freetile-locktilelight-activesubtiles) and the light unlocked, which allows it to be considered for adding when going through all the lights at the beginning of the function.
+
+Immediately after, if LOD is enabled we check if the tile size must be different by calling `getTileSize()` and comparing the returned size with the initial. If it must, we check first if the new size is 0, which means that it should be promptly removed from the loop, otherwise we set the `newTileSize` parameter for later and we push to the `tilesToChangeSize`. The Tile needs a new size but we render anyway. The reason for that is to avoid artifacts during rendering by making sure the tiles change size post render.
+
+We then update the [`tileOffsetX`, `tileOffsetY` and `tileScale`](#tileoffsetx-tileoffsety-tilescale-and-how-atlasing-works) of each linked tiles
+
 
 ## Implementation details of different components related to shadow map atlases:
 
@@ -105,11 +109,13 @@ These values are utilized in two different places depending of the light type.
 
 * For spot lights, they are used when computing light matrices for uniforms that are in the "end" of the rendering process, to obtain depth values from a shadow map (like in deferred.frag): `_biasLightWorldViewProjectionProjectionMatrix` (used for sun), and `_biasLightWorldViewProjectionMatrixSpotArray` for spots lights arrays.
 
-The values are used to form matrices to transform the coordinates from (0.0, 1.0) to (0.0, tileScale) and then offset them from (0.0, tileScale) to (tileOffsetStart, tileScale + tileOffsetStart). This is done in one step though, by setting the _00 and _11 values of the matrix for the scale and the _30 and _31 to displace them in X and Y accordingly. This matrix is then multiplied (to add to the composition) after the bias matrix (the one that transform coordinates from (-1.0, 1.0) to (0.0, 1.0) for textures coordinates, when forming a transformation matrix, so local coordinates will go to "tile coordinates" properly when sampling depth from the atlas.
+The values are used to form matrices to transform the coordinates from (0.0, 1.0) to (0.0, tileScale) and then offset them from (0.0, tileScale) to (tileOffsetStart, tileScale + tileOffsetStart). This is done in one step though, by setting the _00 and _11 values of the matrix for the scale and the _30 and _31 to displace them in X and Y accordingly. This matrix is then multiplied (to add to the composition) after the bias matrix (the one that transform coordinates from (-1.0, 1.0) to (0.0, 1.0) for textures coordinates. So local space coordinates will go to "tile offset and scale" coordinates directly when sampling depth from the atlas.
 
-* For point lights, the values need to be passed raw as a vec4 array to do the transformation directly in the shader. This is done because of the way point lights shadow mapping works. Which is explained in more detail in its own section.
+* For point lights, the values need to be passed raw as a vec4 array to do the transformation directly in the shader. This is done because of the way point lights shadow mapping works. Which is explained in more detail in its own section, but it's the same logic process that is behind transformation for spot lights, scale and offset the texture coordinates accordingly.
 
-> `Illustration of transformation process`
+There is an additional step done to convert "tile offset and scale" coordinates to make them direct3D compatible, since direct3D textures are sampled "inverted" on the Y coordinate when looking it from an openGL perspective. This is done by simply setting the Y coordinate to be `1.0 - uv.y` to account for that.
+
+![`Illustration of transformation process`](./coord-transformation.svg)
 
 ### `drawShadowMapAtlas()`
 
